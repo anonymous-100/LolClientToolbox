@@ -1,0 +1,75 @@
+{
+  "id": "popupguard",
+  "name": "弹窗守护",
+  "assembly": "PopupGuardPlugin.dll",
+  "entry": "PopupGuardPlugin.PopupGuardPlugin, PopupGuardPlugin",
+  "order": 25,
+  "enabled": true,
+  "description": "对局中有窗口盖住画面时立刻最小化；手动切出自动暂停，停留够久加入本局临时白名单；只管主屏",
+  "settings": [
+    {
+      "key": "auto",
+      "label": "弹窗守护",
+      "type": "bool",
+      "default": true,
+      "show": "always",
+      "note": "总开关。对局中新弹到游戏窗口上面的窗口会被立刻最小化；开局前就盖着的窗口不动"
+    },
+    {
+      "key": "whitelist",
+      "label": "长期白名单",
+      "type": "text",
+      "default": "",
+      "show": "always",
+      "note": "逗号分隔，匹配进程名 / 窗口标题 / 窗口类名（包含即放行，忽略大小写），长期有效。例：workbuddy, chrome, WeGame。工具箱自身按进程硬排除，不用填"
+    },
+    {
+      "key": "pauseWhenSwitchedOut",
+      "label": "手动切出时暂停守护",
+      "type": "bool",
+      "default": true,
+      "show": "always",
+      "note": "前台离开游戏、落到普通应用窗口时，整个守护暂停，一个窗口都不动；切回游戏自动恢复。桌面/任务栏/输入法不算切出"
+    },
+    {
+      "key": "dwellMs",
+      "label": "停留多久加入本局白名单（毫秒）",
+      "type": "int",
+      "default": 5000,
+      "min": 500,
+      "max": 120000,
+      "show": "always",
+      "note": "手动切进某个窗口并保持这么久，就把它加入本局临时白名单；本局有效，换局/关开开关/改设置自动清空。卡片上会显示本局豁免数量"
+    },
+    {
+      "key": "holdMs",
+      "label": "出现后延迟（毫秒）",
+      "type": "int",
+      "default": 0,
+      "min": 0,
+      "max": 10000,
+      "show": "dev",
+      "note": "0 = 立刻。若某些窗口刚出现时有动画、容易误判，可设 150~300"
+    },
+    {
+      "key": "pollMs",
+      "label": "兜底轮询间隔（毫秒）",
+      "type": "int",
+      "default": 150,
+      "min": 50,
+      "max": 2000,
+      "show": "dev",
+      "note": "正常由窗口事件钩子即时唤醒，这个只是钩子失效时的兜底"
+    },
+    {
+      "key": "cooldownMs",
+      "label": "失败重试冷却（毫秒）",
+      "type": "int",
+      "default": 3000,
+      "min": 200,
+      "max": 60000,
+      "show": "dev",
+      "note": "最小化失败（多为提权进程）后隔多久再试一次，避免刷日志"
+    }
+  ]
+}
