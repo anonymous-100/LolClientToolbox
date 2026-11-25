@@ -1,5 +1,7 @@
 {
   "id": "watchvideo",
+  "version": "1.0.0",
+  "apiVersion": 2,
   "name": "看视频 · 切窗",
   "assembly": "WatchVideoPlugin.dll",
   "entry": "WatchVideoPlugin.WatchVideoPlugin, WatchVideoPlugin",

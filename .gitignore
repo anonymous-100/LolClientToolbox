@@ -9,18 +9,29 @@ obj/
 
 # ---------- 构建 / 运行产物（一律不进仓库） ----------
 # 目录约定见 README「源码与产物分离」：
-#   .dev/ .dev-xxx/  开发迭代产物（随便改随便删）
-#   dist/   发布产物（只放验证过的版本）
+#   build/dev/   开发迭代产物（随便改随便删；唯一运行实例）
+#   build/dist/  发布产物（只放验证过的版本）
+#   agent-work/  构想稿 + 过程件（方案、评估、交接、走读），不进 git
 #   tools/  本地调试脚本（探针、模拟按键）
 #   publish/ publish_*/  历史目录，保留忽略
 # 例外：tools/probe 是正式的测试基建（发布前必跑），要进仓库
-.dev/
-.dev*/
+build/dev/
+build/dist/
+build/staging/
 dist/
+agent-work/
+.dev*/
 build/
 tools/*
 !tools/probe/
 !tools/release.ps1
+!tools/build-plugin.ps1
+# 一次性验收脚本 / 夹具工程 / 探针只在本地用，不进仓库（2026-11-25 用户决定：
+# 「测试脚本放 git 里没用」）。要复现验收时从 .work 或本机历史里拿，命令写在 docs/热插拔/04。
+tools/hotplug-fixtures.ps1
+tools/hotplug-test.ps1
+tools/alc-probe/
+tests/
 publish/
 publish_*/
 
@@ -34,3 +45,14 @@ plugins/*/settings.json
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ---------- 历史工作台归档（2026-11-23 从旧目录复制，不进仓库） ----------
+data/
+# docs/ 整体是历史归档；但「热插拔」过程文档是正式交付物，要进仓库
+docs/*
+!docs/热插拔/
+!docs/热插拔/**
+.workbuddy/
+
+# ---------- 一次性走读/结构报告（2026-11-23，用户指定忽略） ----------
+# 已整体归入 agent-work/（整块 ignore，不再列单文件）

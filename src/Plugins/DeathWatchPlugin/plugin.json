@@ -1,5 +1,7 @@
 {
   "id": "deathwatch",
+  "version": "1.0.0",
+  "apiVersion": 2,
   "name": "看视频（自动）",
   "assembly": "DeathWatchPlugin.dll",
   "entry": "DeathWatchPlugin.DeathWatchPlugin, DeathWatchPlugin",

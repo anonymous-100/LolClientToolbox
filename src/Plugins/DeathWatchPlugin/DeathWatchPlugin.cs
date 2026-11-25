@@ -131,6 +131,9 @@ public sealed class DeathWatchPlugin : ILolPlugin, ISettingsChangedAware, ISelfT
         {
             _host.Log(LogLevel.Warn, "没找到切窗插件（watchvideo），只检测不切窗口",
                 "自动检测仍然工作（日志会写），但不会替你切出去 —— 装上/启用 watchvideo 插件即可联动");
+            // 热插拔：watchvideo 可能是运行中才装进来/启用的，等它出现再接一次。
+            // 这个订阅登记在本插件槽位上，卸载时宿主会自动摘除，不会钉住程序集。
+            _host.PluginsChanged += OnPluginsChanged;
         }
 
         if (_host.IsSelfTest) return;
@@ -140,12 +143,34 @@ public sealed class DeathWatchPlugin : ILolPlugin, ISettingsChangedAware, ISelfT
         _thread.Start();
     }
 
+    /// <summary>插件集合变化（有插件被加载/卸载/重载）时回调：还没接上切窗插件就再试一次。</summary>
+    private void OnPluginsChanged()
+    {
+        if (_switcher is not null) return;
+        try
+        {
+            var s = _host.GetService<IVideoSwitcher>();
+            if (s is null) return;
+            _switcher = s;
+            _host.Log(LogLevel.Info, "切窗插件已接上", "watchvideo 已加载，死亡后会自动切出、复活自动切回");
+        }
+        catch { /* 后台回调绝不抛 */ }
+    }
+
     public void Stop()
     {
         _stop = true;
-        try { _thread?.Join(800); } catch { /* 退出时不计较 */ }
+        try { _thread?.Join(2000); } catch { /* 退出时不计较 */ }
+        _thread = null;
+
+        // 卸载/重载时如果还留在视频模式：必须切回并把游戏声音恢复，
+        // 否则用户会停在浏览器里、游戏还没声音（watchvideo 的 Stop 也有一层兜底）。
+        try { _switcher?.SwitchBack("自动看视频插件卸载"); } catch { /* 收尾失败不影响卸载 */ }
+        _switcher = null;
+
         _live?.Dispose();
         _live = null;
+        _state = LifeState.Unknown;
     }
 
     public void OnSettingsChanged()

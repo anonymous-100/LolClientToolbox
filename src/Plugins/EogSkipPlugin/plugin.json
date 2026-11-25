@@ -1,5 +1,7 @@
 {
   "id": "eogskip",
+  "version": "1.0.0",
+  "apiVersion": 2,
   "name": "跳过卡结算",
   "assembly": "EogSkipPlugin.dll",
   "entry": "EogSkipPlugin.EogSkipPlugin, EogSkipPlugin",

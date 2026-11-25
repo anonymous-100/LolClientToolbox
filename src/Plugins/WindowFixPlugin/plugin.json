@@ -1,5 +1,7 @@
 {
   "id": "windowfix",
+  "version": "1.0.0",
+  "apiVersion": 2,
   "name": "恢复窗口大小",
   "assembly": "WindowFixPlugin.dll",
   "entry": "WindowFixPlugin.WindowFixPlugin, WindowFixPlugin",

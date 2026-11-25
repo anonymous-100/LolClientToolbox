@@ -78,7 +78,7 @@
 ### 3. ✅ 发布脚本化（2026-10-25 完成）
 - `tools/release.ps1 -Version 0.3.0`：build → publish → 装配插件（含 WinRT 依赖、
   剔除 Contracts）→ 清理发布包 → 自测截图 → tag → zip（-Upload 再发 GitHub Release）
-- 开发迭代：`tools/release.ps1 -OutDir .dev -NoTag`
+- 开发迭代：`tools/release.ps1 -OutDir build/dev -NoTag`
 - **门禁不在脚本里**：进 dist 的前提仍是用户确认过这版能用
 
 ### 4. ✅ 开发流程规范（2026-10-25 写进 README + 模板）
@@ -101,10 +101,12 @@
 - **方向**（择一或组合，动手前先量实际占位）：缩小卡高 / 单列紧凑模式 / 折叠成图标墙 / 按类别分组标签页
 - **与 N1 的关系**：N1 先解决「顺序 + 显隐」，布局本身另做，别混在一起改
 
-### 5. 插件热加载 / 卸载
-- 现状：只在启动时 `LoadAll` 一次，改插件代码必须重启
-- 要做：`StopAll` → 卸载 `AssemblyLoadContext` → 重扫 → 重新 `Init` 并重建卡片
-- **硬前提**：每个插件在 `Stop()` 里把自己起的线程/定时器清理干净，否则程序集卸载不掉
+### 5. 插件热加载 / 卸载 —— ✅ **2026-11-25 已实现（API v2）**
+- 现状：运行中新增 / 覆盖 / 停用 / 删除插件都立即生效，不用重启、不用重编译宿主
+- 实现：`src/LolClientToolbox/Plugins/`（每插件每代一个可回收 ALC + 影子校验 + 槽位归属）
+  - 见 `docs/热插拔/`、`交接-热插拔-20261125.md`
+- 验收：`--hotplug-test`（10 用例）、`--plugin-audit`（存量插件逐个重载查回收）
+- 遗留：`.dev/plugins/teamscan`（源码已删的旧插件）是否清掉、`CardOrder` 是否同步，待用户拍板
 
 ### 6. 多声卡支持
 - 现状：只静音默认播放设备上的游戏会话

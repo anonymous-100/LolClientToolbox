@@ -115,7 +115,8 @@ public sealed class WatchVideoPlugin : ILolPlugin, ISettingsChangedAware, IVideo
     public void Stop()
     {
         _pollStop = true;
-        try { _watchThread?.Join(600); } catch { /* 退出时不计较 */ }
+        try { _watchThread?.Join(1500); } catch { /* 退出时不计较 */ }
+        _watchThread = null;
 
         // 退出时必须把游戏声音放开：如果这时还在「视频模式」，游戏是我们静音着的，
         // 直接关掉程序就再也没人恢复它 —— 用户感受就是「关掉工具箱后游戏/语音没声音了」。

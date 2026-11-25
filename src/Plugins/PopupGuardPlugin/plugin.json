@@ -1,5 +1,7 @@
 {
   "id": "popupguard",
+  "version": "1.0.0",
+  "apiVersion": 2,
   "name": "弹窗守护",
   "assembly": "PopupGuardPlugin.dll",
   "entry": "PopupGuardPlugin.PopupGuardPlugin, PopupGuardPlugin",

@@ -1,0 +1,12 @@
+{
+  "id": "clock",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "name": "会话时钟",
+  "assembly": "ClockPlugin.dll",
+  "entry": "ClockPlugin.ClockPlugin, ClockPlugin",
+  "order": 99,
+  "enabled": true,
+  "description": "会话时长查询（热插拔 demo 插件）",
+  "settings": []
+}

@@ -1,5 +1,7 @@
 {
   "id": "accept",
+  "version": "1.0.0",
+  "apiVersion": 2,
   "name": "接收对局",
   "assembly": "AcceptPlugin.dll",
   "entry": "AcceptPlugin.AcceptPlugin, AcceptPlugin",

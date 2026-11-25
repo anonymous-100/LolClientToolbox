@@ -3,6 +3,25 @@ using System;
 namespace LolClientToolbox.Contracts;
 
 /// <summary>
+/// 插件 API 版本。宿主按这个版本号决定怎么对待一份插件清单。
+///
+/// 版本历史：
+///   1 —— 初始版本：ILolPlugin + Init/Start/Stop，插件启动时一次性加载。
+///   2 —— 热插拔：宿主可在运行中加载/卸载/重载插件；新增
+///        <see cref="IPluginHost.PluginsDirectory"/>、<see cref="IPluginHost.RunOnUiThread"/>、
+///        <see cref="IPluginHost.PluginsChanged"/>；对插件提出更严格的 Stop 收尾要求。
+///
+/// 兼容规则：宿主只保证「等于或低于自己 API 版本」的插件能加载；
+/// 高于宿主版本的插件会被拒绝并在日志里写明需要升级工具箱。
+/// 旧插件（apiVersion 缺省 = 1）不需要改代码即可继续运行。
+/// </summary>
+public static class PluginApi
+{
+    /// <summary>当前宿主实现的插件 API 版本。</summary>
+    public const int Version = 2;
+}
+
+/// <summary>
 /// 插件契约层 —— 宿主与插件之间「唯一」的共享类型定义。
 ///
 /// 铁律：**任何跨边界传递的类型必须住在这里**（快照、事件、卡片、设置……）。
@@ -169,6 +188,29 @@ public interface IPluginHost
     /// 拿不到是正常情况（对方没装 / 在清单里被禁用），不要当成错误。
     /// </summary>
     T? GetService<T>() where T : class;
+
+    // ================= API v2 新增（一律追加在末尾，保持旧插件二进制兼容） =================
+
+    /// <summary>
+    /// 插件根目录（通常是 <c>AppDirectory/plugins</c>）。
+    /// 热插拔场景下插件可以在这里放自己的数据文件，但**不要**直接改别的插件目录。
+    /// </summary>
+    string PluginsDirectory { get; }
+
+    /// <summary>
+    /// 把一段代码丢回 UI 线程执行（内部用 BeginInvoke，不阻塞调用方）。
+    /// 插件要 new Form / 操作自己的控件时必须走这里 —— 后台线程直接碰控件会崩。
+    /// </summary>
+    void RunOnUiThread(Action action);
+
+    /// <summary>
+    /// 有插件被加载 / 卸载 / 重载后触发（在后台线程）。
+    ///
+    /// 典型用法：插件在 Start 里没找到某个服务（<see cref="GetService{T}"/> 返回 null），
+    /// 订阅这个事件，等对方插件被热加载进来后再取一次。
+    /// 处理器会随本插件卸载自动摘除，不会因此泄漏。
+    /// </summary>
+    event Action? PluginsChanged;
 }
 
 /// <summary>插件入口。每个插件 DLL 里必须有一个 public 无参构造的类型实现它。</summary>
@@ -184,7 +226,18 @@ public interface ILolPlugin
     void Init(IPluginHost host, IPluginSettings settings);
     /// <summary>全部插件加载完后调用。可以开始跑后台任务。</summary>
     void Start();
-    /// <summary>程序退出时调用。取消任务、保存设置。</summary>
+    /// <summary>
+    /// 停止插件：取消任务、关闭自己的窗口、释放句柄、保存设置。
+    ///
+    /// **热插拔要求（API v2 起强制）**：
+    ///   · 必须幂等 —— 可能因为卸载、重载、程序退出被调用多次；
+    ///   · 必须 ≤500ms 返回 —— 宿主在 UI 线程调用它，卡住就是整个界面卡住；
+    ///   · 后台线程必须在这里停下（IsBackground + 取消标志 + Join ≤2s；正常应在几十毫秒内退出，
+    ///     Join 只是上限兜底）；
+    ///   · 插件自己 new 的 Form 必须在这里 Close + Dispose，否则程序集无法卸载；
+    ///   · 不要在这里再调 LCU 长请求；需要收尾的动作做成本地/短超时。
+    /// 违反以上约定的插件仍能运行，但热更新时会被标记为「僵尸」并留在内存里。
+    /// </summary>
     void Stop();
 }
 

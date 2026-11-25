@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using LolClientToolbox.Contracts;
+using LolClientToolbox.Plugins;
 
 namespace LolClientToolbox;
 
@@ -29,10 +30,18 @@ internal static class Program
         //                               分段滚着截（离屏窗口高度会被系统钳制，一张截不完）
         //                               （插件设置 schema 的通用渲染必须定期用这个验）
         string? shotPath = args.Length >= 2 && args[0] == "--selftest" ? args[1] : null;
-        string? settingsShot = args.Length >= 3 && args[0] == "--selftest-settings" ? args[1] : null;
+        string? settingsShot = args.Length >= 2 && args[0] == "--selftest-settings" ? args[1] : null;
         var settingsDevShots = args.Length >= 3 && args[0] == "--selftest-settings"
             ? args.Skip(2).ToArray() : Array.Empty<string>();
-        Application.Run(new MainForm(shotPath, settingsShot, settingsDevShots));
+        // 热插拔自动化验收：--hotplug-test <报告.md>
+        // 需要配合环境变量 LCT_PLUGINS_DIR（空插件目录）与 LCT_HOTPLUG_FIXTURE（夹具根）。
+        string? hotplugReport = args.Length >= 2 && args[0] == "--hotplug-test" ? args[1] : null;
+        // 插件兼容性/卸载审计：--plugin-audit <报告.md>（对真实插件目录逐个重载，检查僵尸）
+        string? pluginAudit = args.Length >= 2 && args[0] == "--plugin-audit" ? args[1] : null;
+        // 插件管理窗离屏截图：--selftest-plugins <png>
+        string? pluginsShot = args.Length >= 2 && args[0] == "--selftest-plugins" ? args[1] : null;
+        Application.Run(new MainForm(shotPath, settingsShot, settingsDevShots,
+            hotplugReport, pluginAudit, pluginsShot));
     }
 }
 
@@ -53,6 +62,13 @@ internal sealed class MainForm : Form, IPluginHost
     private readonly string? _selftestShot;
     private readonly string? _settingsShot;
     private readonly string[] _settingsDevShots;
+    /// <summary>--hotplug-test 的报告输出路径；非空表示当前进程只做热插拔验收。</summary>
+    private readonly string? _hotplugReport;
+    /// <summary>--plugin-audit 的报告输出路径；非空表示对真实插件目录做逐插件重载审计。</summary>
+    private readonly string? _pluginAudit;
+    /// <summary>插件管理窗离屏截图路径。</summary>
+    private readonly string? _pluginsShot;
+    private PluginsForm? _pluginsForm;
 
     // ---------- 自绘标题栏 ----------
     private Panel _titleBar = null!;
@@ -130,27 +146,42 @@ internal sealed class MainForm : Form, IPluginHost
     private static readonly string AppDirectory =
         Path.GetDirectoryName(Environment.ProcessPath ?? Application.ExecutablePath) ?? AppContext.BaseDirectory;
 
+    /// <summary>
+    /// 插件目录。默认 exe 同级的 plugins/；自测/多实例场景可用环境变量 LCT_PLUGINS_DIR 覆盖
+    /// （热插拔自动化验收就是靠它把插件目录指到临时目录，不污染真实环境）。
+    /// </summary>
+    private static readonly string PluginsRoot =
+        Environment.GetEnvironmentVariable("LCT_PLUGINS_DIR") is { Length: > 0 } custom
+            ? Path.GetFullPath(custom)
+            : Path.Combine(AppDirectory, "plugins");
+
     // 颜色统一取自 Theme（T），不在界面代码里临时调色
     private static readonly Color Bg = T.BgBase;
     private static readonly Color PanelBg = T.BgRaised;
     private static readonly Color TextMain = T.TxPrimary;
     private static readonly Color TextDim = T.TxTertiary;
 
-    public MainForm(string? selftestShot = null, string? settingsShot = null, string[]? settingsDevShots = null)
+    public MainForm(string? selftestShot = null, string? settingsShot = null,
+                    string[]? settingsDevShots = null, string? hotplugReport = null,
+                    string? pluginAudit = null, string? pluginsShot = null)
     {
         _selftestShot = selftestShot;
         _settingsShot = settingsShot;
         _settingsDevShots = settingsDevShots ?? Array.Empty<string>();
+        _hotplugReport = hotplugReport;
+        _pluginAudit = pluginAudit;
+        _pluginsShot = pluginsShot;
         _logPath = Path.Combine(AppDirectory, "采样日志.txt");
         _settings = Settings.Load(AppDirectory);
         _lcu.ClientPathHint = _settings.ClientPathHint;
         _lcu.Cfg = _settings;
-        _plugins = new PluginManager(this, (lvl, msg, note) => Log(MapKind(lvl), msg, note));
+        _plugins = new PluginManager(this, (lvl, msg, note) => Log(MapKind(lvl), msg, note), PluginsRoot);
 
         Text = "LOL 客户端工具箱";
         // 自测模式把窗口画到屏幕外：截图依然真实（窗口已实际创建并布局），
         // 但用户看不到 —— 不会像之前那样反复弹窗打扰人
-        if (selftestShot is not null || settingsShot is not null)
+        if (selftestShot is not null || settingsShot is not null || hotplugReport is not null
+            || pluginAudit is not null || pluginsShot is not null)
         {
             StartPosition = FormStartPosition.Manual;
             Location = new Point(-3000, -3000);
@@ -202,9 +233,13 @@ internal sealed class MainForm : Form, IPluginHost
         // 而最右边的设置按钮反而要最后 Add（最先贴住右缘）。
         var btnSettings = MakeGhostButton("设置", 72, 28);
         btnSettings.Click += (_, _) => OpenSettings();
+        var btnPlugins = MakeGhostButton("插件", 72, 28);
+        btnPlugins.Click += (_, _) => OpenPluginsManager();
+        _tip.SetToolTip(btnPlugins, "插件管理：运行中新增 / 重载 / 停用插件，不用重启");
         connRow.Controls.Add(_stConn);
         connRow.Controls.Add(_stConnDot);
         connRow.Controls.Add(btnSettings);
+        connRow.Controls.Add(btnPlugins);
 
         _stPhaseBig = new Label
         {
@@ -315,7 +350,9 @@ internal sealed class MainForm : Form, IPluginHost
         // 先把程序目录写进日志：仓库里可能同时存在 .dev / .dev-new / dist 好几份构建，
         // 跑错实例时「功能明明写了却不生效」极难排查（2026-10-25 就踩过一次）。
         Log(LogKind.Info, "启动", $"程序目录 {AppDirectory}");
-        _plugins.LoadAll(Path.Combine(AppDirectory, "plugins"), _settings.DisabledPlugins);
+        Log(LogKind.Info, "启动", $"插件目录 {PluginsRoot}");
+        _plugins.LoadInitial(_settings.DisabledPlugins);
+        _plugins.Changed += OnPluginsChanged;
 
         RelayoutCards();
         ApplyLogRows();     // 卡片区高度定了才知道日志能放几行
@@ -340,10 +377,15 @@ internal sealed class MainForm : Form, IPluginHost
         var engineRow = new Panel { Dock = DockStyle.Top, Height = 18, BackColor = PanelBg };
         _output = new Label
         {
-            Text = $"插件：{_plugins.Plugins.Count} 个已加载",
-            AutoSize = false, Dock = DockStyle.Left, Height = 18,
-            ForeColor = TextDim, Font = T.Meta(),
+            Text = $"插件：{_plugins.ActiveCount} 个已加载 · 管理",
+            AutoSize = true, Dock = DockStyle.Left, Height = 18,
+            ForeColor = TextDim, Font = T.Meta(), Cursor = Cursors.Hand,
         };
+        // 点底部这行就打开插件管理（新增/重载/停用都在那儿）
+        _output.Click += (_, _) => OpenPluginsManager();
+        _output.MouseEnter += (_, _) => _output.ForeColor = T.TxSecondary;
+        _output.MouseLeave += (_, _) => _output.ForeColor = TextDim;
+        _tip.SetToolTip(_output, "点这里打开插件管理：启用/停用、重载、打开目录");
         var btnExport = new Label
         {
             Text = "导出日志", AutoSize = true, Dock = DockStyle.Right, Height = 18,
@@ -405,16 +447,55 @@ internal sealed class MainForm : Form, IPluginHost
             UpdateHint();
             ApplyPressStrength();
 
-            // 插件全部就绪后再启动：先 StartAll（订阅/后台任务），再开采样和订阅
+            // 插件全部就绪后再启动：先 StartAll（订阅/后台任务），再开采样和订阅。
+            // 之后再打开目录监听 —— 运行中新放进来/换掉的插件会自动加载，不用重启。
             _plugins.StartAll();
+            _plugins.StartWatching();
+            if (pluginsShot is not null)
+            {
+                // 插件管理窗离屏截图：验证「运行中管理」界面不会因为动态列表而崩
+                var t = new System.Windows.Forms.Timer { Interval = 700 };
+                t.Tick += (_, _) =>
+                {
+                    t.Stop();
+                    PluginsForm? f = null;
+                    try
+                    {
+                        f = new PluginsForm(_plugins, _settings, AppDirectory)
+                        {
+                            StartPosition = FormStartPosition.Manual,
+                            Location = new Point(-3000, -3000),
+                            ShowInTaskbar = false,
+                        };
+                        f.Show();
+                        var t2 = new System.Windows.Forms.Timer { Interval = 500 };
+                        t2.Tick += (_, _) =>
+                        {
+                            t2.Stop();
+                            try { ShootForm(f!, pluginsShot); } catch { }
+                            f!.Close();
+                            Close();
+                        };
+                        t2.Start();
+                    }
+                    catch
+                    {
+                        f?.Close();
+                        Close();
+                    }
+                };
+                t.Start();
+            }
             if (selftestShot is not null)
             {
                 // 自测模式：让插件把自动开关摆到「开」，截图才能核对金色那一态
-                foreach (var p in _plugins.Plugins)
-                    if (p.Instance is ISelfTestAware st) st.OnSelfTest();
+                _plugins.NotifySelfTest();
             }
             _ = Task.Run(() => AutoLoop(_cts.Token));
             StartWatcher();
+
+            if (_hotplugReport is not null) RunHotPlugTest();
+            if (_pluginAudit is not null) RunPluginAudit();
 
             if (selftestShot is not null)
             {
@@ -450,7 +531,8 @@ internal sealed class MainForm : Form, IPluginHost
                         // 测试专用：临时翻开开发者选项开关（仅内存，不落盘）——
                         // 否则按钮不可见，而 PerformClick 走 CanSelect，不可见时点了没反应
                         _settings.ShowDevOptions = true;
-                        dlg = new SettingsForm(_settings, _plugins.PluginSections(), cardCount: _plugins.Cards.Count);
+                        dlg = new SettingsForm(_settings, _plugins.PluginSections(),
+                            cardCount: _plugins.Cards.Count, knownPlugins: _plugins.KnownPlugins);
                         dlg.StartPosition = FormStartPosition.Manual;
                         dlg.Location = new Point(-3000, -3000);
                         dlg.ShowInTaskbar = false;
@@ -507,7 +589,8 @@ internal sealed class MainForm : Form, IPluginHost
             Log(LogKind.Info, "退出", "开始收尾（插件停止 → 断开客户端订阅）");
             LogClientLocaleBeforeExit();
             _cts.Cancel();
-            _plugins.StopAll();
+            _plugins.Shutdown();
+            _plugins.StopWatching();
             _watcher?.Dispose();
             _lcu.Dispose();
         };
@@ -536,6 +619,7 @@ internal sealed class MainForm : Form, IPluginHost
     // ================= IPluginHost 实现 =================
 
     string IPluginHost.AppDirectory => AppDirectory;
+    string IPluginHost.PluginsDirectory => PluginsRoot;
     bool IPluginHost.IsSelfTest => _selftestShot is not null;
     ClientSnapshot? IPluginHost.LastSnapshot => _lastCs;
     string IPluginHost.CurrentPhase => _lastPhase;
@@ -548,15 +632,28 @@ internal sealed class MainForm : Form, IPluginHost
     void IPluginHost.SetStatus(string text, bool warn) =>
         SafeInvoke(this, () => SetStatus(text, warn));
 
-    // 插件实际拿到的是 PluginInitContext（它带 manifest，才能把卡片和插件对上号），
+    /// <summary>插件要回到 UI 线程就丢这里（BeginInvoke，不阻塞）。</summary>
+    void IPluginHost.RunOnUiThread(Action action) => SafeInvoke(this, action);
+
+    // 插件实际拿到的是 PluginInitContext（它带槽位，才能把卡片/订阅和插件对上号），
     // 宿主自己这条只是接口占位，真被调用就是 bug。
     ICard? IPluginHost.RegisterCard(string title, string desc, bool showAuto) =>
         throw new InvalidOperationException("RegisterCard 必须经由插件上下文调用");
 
-    void IPluginHost.OnPhaseChanged(Action<string> handler) => _plugins.AddPhaseHandler(handler);
-    void IPluginHost.OnTick(Action<ClientSnapshot> handler) => _plugins.AddTickHandler(handler);
+    void IPluginHost.OnPhaseChanged(Action<string> handler) =>
+        throw new InvalidOperationException("OnPhaseChanged 必须经由插件上下文调用");
+
+    void IPluginHost.OnTick(Action<ClientSnapshot> handler) =>
+        throw new InvalidOperationException("OnTick 必须经由插件上下文调用");
+
     void IPluginHost.Subscribe(string uri, Action<PluginEvent> handler) =>
-        _plugins.AddEventHandler(uri, handler);
+        throw new InvalidOperationException("Subscribe 必须经由插件上下文调用");
+
+    /// <summary>
+    /// 插件拿不到 MainForm，这条事件由 PluginInitContext 实现（带槽位，卸载时能摘干净）。
+    /// 这里留空实现只为满足接口。
+    /// </summary>
+    event Action? IPluginHost.PluginsChanged { add { } remove { } }
 
     async Task<(int Status, string Body)> IPluginHost.GetAsync(string path)
     {
@@ -1044,18 +1141,67 @@ internal sealed class MainForm : Form, IPluginHost
 
     private void OpenSettings()
     {
-        using var dlg = new SettingsForm(_settings, _plugins.PluginSections(), cardCount: _plugins.Cards.Count);
+        using var dlg = new SettingsForm(_settings, _plugins.PluginSections(),
+            cardCount: _plugins.Cards.Count, knownPlugins: _plugins.KnownPlugins);
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             _lcu.ClientPathHint = _settings.ClientPathHint;
             _settings.Save(AppDirectory);
             // 插件设置也在同一个对话框里保存，通知插件把卡片状态同步过去
             _plugins.NotifySettingsChanged();
+            // 功能启停现在**立即生效**：按新的 DisabledPlugins 对账，该卸的卸、该装的装
+            _plugins.SetDisabled(_settings.DisabledPlugins, "设置里调整功能开关");
             ApplyPressStrength();
             ApplyLogRows();           // 日志行数可能改了，重设高度
             RelayoutCards();          // 卡片管理的顺序/显隐可能改了，重新摆放
+            UpdatePluginsUi();
             SetStatus("✓ 参数已保存");
         }
+    }
+
+    /// <summary>打开插件管理窗（非模态：管理插件时主界面还能看）。</summary>
+    private void OpenPluginsManager()
+    {
+        try
+        {
+            if (_pluginsForm is { IsDisposed: false })
+            {
+                _pluginsForm.Activate();
+                return;
+            }
+            _pluginsForm = new PluginsForm(_plugins, _settings, AppDirectory);
+            _pluginsForm.FormClosed += (_, _) => _pluginsForm = null;
+            _pluginsForm.Show(this);
+        }
+        catch (Exception ex)
+        {
+            Log(LogKind.Error, "插件管理窗打开失败", ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// 插件集合变化（加载/卸载/重载）后的界面同步：
+    /// 底部计数、卡片区网格、插件管理窗列表。
+    /// </summary>
+    private void OnPluginsChanged()
+    {
+        SafeInvoke(this, () =>
+        {
+            UpdatePluginsUi();
+            RelayoutCards();
+            ApplyPressStrength();     // 新加载的卡片也要跟当前手感档位一致
+            if (_pluginsForm is { IsDisposed: false }) _pluginsForm.RefreshList();
+        });
+    }
+
+    private void UpdatePluginsUi()
+    {
+        if (_output is null) return;   // 构造期事件早于控件创建
+        int active = _plugins.ActiveCount;
+        int total = _plugins.Slots.Count;
+        _output.Text = total > active
+            ? $"插件：{active} 个已加载（共 {total} 个条目）· 管理"
+            : $"插件：{active} 个已加载 · 管理";
     }
 
     /// <summary>把配置里的力度档下发到所有插件注册的卡片。</summary>
@@ -1247,7 +1393,7 @@ internal sealed class MainForm : Form, IPluginHost
             {
                 _cardsHost.Controls.Add(new Label
                 {
-                    Text = "所有功能都关掉了 —— 打开「设置 → 功能」把它们打开（需重启）",
+                    Text = "所有功能都关掉了 —— 点底部「插件」或设置里的功能列表重新打开（不用重启）",
                     AutoSize = false,
                     Location = new Point(pad, T.Sp3),
                     Size = new Size(innerW, 24),
@@ -1422,7 +1568,8 @@ internal sealed class MainForm : Form, IPluginHost
     {
         try
         {
-            using var dlg = new SettingsForm(_settings, _plugins.PluginSections(), pluginId, _plugins.Cards.Count);
+            using var dlg = new SettingsForm(_settings, _plugins.PluginSections(), pluginId,
+                _plugins.Cards.Count, _plugins.KnownPlugins);
             dlg.ShowDialog(this);
             ApplyPressStrength();
         }
@@ -1444,6 +1591,331 @@ internal sealed class MainForm : Form, IPluginHost
         {
             /* 关闭窗口时不抛异常 */
         }
+    }
+
+    // ================= 热插拔自动化验收（--hotplug-test） =================
+
+    private sealed class HotPlugStep
+    {
+        public string Name = "";
+        public bool Pass;
+        public long Ms;
+        public string Detail = "";
+    }
+
+    /// <summary>
+    /// 端到端验收：不重启进程，依次验证「新增 → 覆盖 → 停用/启用 → 坏包回退 → 删除」。
+    ///
+    /// 前置（由外部脚本准备）：
+    ///   · 环境变量 LCT_PLUGINS_DIR 指向一个**空的临时插件目录**（绝不能用真实 plugins 目录）；
+    ///   · 环境变量 LCT_HOTPLUG_FIXTURE 指向夹具根，里面有 v1/ 和 v2/ 两个可复制目录。
+    ///
+    /// 结果写成 Markdown 报告（参数给的路径），退出码 0=全过，1=有失败。
+    /// 整个过程窗口在屏幕外，不打扰用户。
+    /// </summary>
+    private async void RunHotPlugTest()
+    {
+        var steps = new List<HotPlugStep>();
+        var reportPath = _hotplugReport!;
+        var fixture = Environment.GetEnvironmentVariable("LCT_HOTPLUG_FIXTURE")
+                      ?? Path.Combine(AppDirectory, "selftest", "hotplug");
+        const string id = "hotplugfixture";
+        var pluginDir = Path.Combine(PluginsRoot, id);
+
+        void Add(string name, bool pass, long ms, string detail = "")
+        {
+            steps.Add(new HotPlugStep { Name = name, Pass = pass, Ms = ms, Detail = detail });
+            Log(pass ? LogKind.Info : LogKind.Error, "自测·热插拔", $"{name} → {(pass ? "PASS" : "FAIL")}（{ms} ms）{detail}");
+        }
+
+        async Task<(bool Ok, long Ms)> UntilAsync(Func<bool> cond, int timeoutMs)
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                if (cond()) return (true, sw.ElapsedMilliseconds);
+                await Task.Delay(100);
+            }
+            return (cond(), sw.ElapsedMilliseconds);
+        }
+
+        PluginSlot? Slot() => _plugins.Slots.FirstOrDefault(s => s.Id == id);
+        bool CardHas(string rev) =>
+            _plugins.Cards.Any(c => c.PluginId == id && c.Title.Contains(rev, StringComparison.Ordinal));
+
+        try
+        {
+            // 安全闸：绝不在真实插件目录上跑（会把用户的插件全删掉）
+            var realPlugins = Path.Combine(AppDirectory, "plugins");
+            if (string.Equals(Path.GetFullPath(PluginsRoot), Path.GetFullPath(realPlugins),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                Add("安全闸", false, 0, "LCT_PLUGINS_DIR 指向了真实 plugins 目录，拒绝执行");
+            }
+            else if (!Directory.Exists(Path.Combine(fixture, "v1")) || !Directory.Exists(Path.Combine(fixture, "v2")))
+            {
+                Add("夹具存在", false, 0, $"找不到夹具：{fixture}（先跑 tools/hotplug-fixtures.ps1）");
+            }
+            else
+            {
+                // 干净起点
+                try { if (Directory.Exists(pluginDir)) Directory.Delete(pluginDir, true); } catch { }
+                _plugins.Reconcile("自测：清空");
+                var (ok0, ms0) = await UntilAsync(() => _plugins.Cards.Count == 0 && _plugins.ActiveCount == 0, 5000);
+                Add("T0 初始为空", ok0, ms0, $"卡片 {_plugins.Cards.Count} / 运行 {_plugins.ActiveCount}");
+
+                // T1 运行中新增
+                CopyDirectory(Path.Combine(fixture, "v1"), pluginDir);
+                var (ok1, ms1) = await UntilAsync(
+                    () => Slot() is { State: PluginState.Active } && CardHas("HOTPLUG-V1"), 20000);
+                int gen1 = Slot()?.Generation ?? 0;
+                Add("T1 运行中新增插件", ok1, ms1, $"代际 {gen1}，卡片「{CardsOf(id)}」");
+
+                // T2 覆盖 dll 自动重载
+                CopyDirectory(Path.Combine(fixture, "v2"), pluginDir);
+                var (ok2, ms2) = await UntilAsync(
+                    () => (Slot()?.Generation ?? 0) > gen1 && CardHas("HOTPLUG-V2")
+                          && _plugins.Cards.Count(c => c.PluginId == id) == 1, 25000);
+                Add("T2 覆盖后自动换新版本", ok2, ms2,
+                    $"代际 {Slot()?.Generation}，卡片「{CardsOf(id)}」（应只有一张）");
+
+                // T3 停用（立即卸载）
+                _plugins.SetDisabled(new[] { id }, "自测：停用");
+                var (ok3, ms3) = await UntilAsync(
+                    () => !_plugins.Cards.Any(c => c.PluginId == id)
+                          && _plugins.Slots.All(s => s.Id != id || s.State == PluginState.Disabled), 10000);
+                Add("T3 停用立即生效", ok3, ms3, $"状态 {PluginStateText.Of(Slot()?.State ?? PluginState.Discovered)}");
+
+                // T4 启用（立即装回）
+                _plugins.SetDisabled(Array.Empty<string>(), "自测：启用");
+                var (ok4, ms4) = await UntilAsync(() => CardHas("HOTPLUG-V2"), 20000);
+                Add("T4 启用立即生效", ok4, ms4, $"卡片「{CardsOf(id)}」");
+
+                // T5 目录改名往返：旧目录消失要卸载，改名回来后要重新加载
+                // （FileSystemWatcher 对目录改名只发一条 Renamed 事件，不能只认 dll 扩展名）
+                var renamed = pluginDir + "-renamed";
+                bool ok5 = false;
+                string renameNote = "";
+                try
+                {
+                    try { if (Directory.Exists(renamed)) Directory.Delete(renamed, true); } catch { }
+                    Directory.Move(pluginDir, renamed);
+                    var (gone, msGone) = await UntilAsync(
+                        () => !_plugins.Cards.Any(c => c.PluginId == id)
+                              && _plugins.Slots.All(s => s.Id != id || s.State != PluginState.Active), 15000);
+                    Directory.Move(renamed, pluginDir);
+                    var (back, msBack) = await UntilAsync(() => CardHas("HOTPLUG-V2"), 20000);
+                    ok5 = gone && back;
+                    renameNote = $"卸载 {msGone} ms / 改回 {msBack} ms";
+                }
+                catch (Exception ex) { renameNote = ex.Message; }
+                Add("T5 目录改名往返", ok5, 0, renameNote);
+
+                // T5b 清单半写入（P1 回归）：运行中改 plugin.json（编辑器自动保存 / 先写清单后写 dll）
+                // 绝不能让正在跑的插件被当成「目录已移除」卸载掉。
+                int genBeforeBadMf = Slot()?.Generation ?? 0;
+                var mfPath = Path.Combine(pluginDir, "plugin.json");
+                try
+                {
+                    File.WriteAllText(mfPath, "{ \"id\": \"hotplugfixture\", \"name\": ");
+                    await Task.Delay(2500);
+                }
+                catch { }
+                bool ok5b = Slot() is { State: PluginState.Active } s5b
+                            && s5b.Generation == genBeforeBadMf && CardHas("HOTPLUG-V2");
+                Add("T5b 清单半写入不卸载旧版", ok5b, 2500,
+                    $"代际 {Slot()?.Generation}（应仍为 {genBeforeBadMf}），卡片「{CardsOf(id)}」");
+
+                // T5c 清单恢复：应照常运行，不该被反复重载
+                try
+                {
+                    File.Copy(Path.Combine(fixture, "v2", "plugin.json"), mfPath, overwrite: true);
+                    await Task.Delay(1500);
+                }
+                catch { }
+                bool ok5c = Slot() is { State: PluginState.Active } s5c
+                            && s5c.Generation == genBeforeBadMf && CardHas("HOTPLUG-V2");
+                Add("T5c 清单恢复后照常运行", ok5c, 1500,
+                    $"代际 {Slot()?.Generation}（应仍为 {genBeforeBadMf}）");
+
+                // T6 坏 dll：影子校验应保留旧版本
+                int genBeforeBad = Slot()?.Generation ?? 0;
+                var dll = Path.Combine(pluginDir, "HotPlugFixture.dll");
+                try
+                {
+                    File.WriteAllBytes(dll, new byte[] { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 });
+                    await Task.Delay(5000);
+                }
+                catch { }
+                bool ok6 = Slot() is { State: PluginState.Active } s6
+                           && s6.Generation == genBeforeBad && CardHas("HOTPLUG-V2");
+                Add("T6 坏包不顶掉旧版本", ok6, 5000,
+                    $"代际 {Slot()?.Generation}（应仍为 {genBeforeBad}），卡片「{CardsOf(id)}」");
+
+                // T7 删除目录 → 卸载 + 程序集回收
+                try { Directory.Delete(pluginDir, true); } catch { }
+                var (ok7a, ms7a) = await UntilAsync(
+                    () => !_plugins.Cards.Any(c => c.PluginId == id)
+                          && _plugins.Slots.All(s => s.Id != id || s.State is not PluginState.Active), 15000);
+                await Task.Delay(4000);   // 给卸载校验的 GC 循环留时间
+                bool zombie = _plugins.Slots.Any(s => s.Id == id && s.State == PluginState.Zombie);
+                Add("T7 删除后卸载并回收", ok7a && !zombie, ms7a,
+                    zombie ? "程序集未被回收（僵尸）" : "无僵尸");
+            }
+        }
+        catch (Exception ex)
+        {
+            Add("未捕获异常", false, 0, ex.Message);
+        }
+        finally
+        {
+            // ---- 写报告 ----
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine("# 热插拔自动化验收报告");
+                sb.AppendLine();
+                sb.AppendLine($"- 时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+                sb.AppendLine($"- 宿主目录：`{AppDirectory}`");
+                sb.AppendLine($"- 插件目录：`{PluginsRoot}`");
+                sb.AppendLine($"- 夹具目录：`{fixture}`");
+                sb.AppendLine();
+                sb.AppendLine("| 步骤 | 结果 | 耗时 | 说明 |");
+                sb.AppendLine("|---|---|---|---|");
+                foreach (var s in steps)
+                    sb.AppendLine($"| {Esc(s.Name)} | {(s.Pass ? "PASS" : "**FAIL**")} | {s.Ms} ms | {Esc(s.Detail)} |");
+                sb.AppendLine();
+                bool all = steps.Count > 0 && steps.All(s => s.Pass);
+                sb.AppendLine($"## 结论：{(all ? "PASS（全部通过）" : "FAIL")}");
+                sb.AppendLine();
+                sb.AppendLine("### 结束时插件快照");
+                sb.AppendLine();
+                sb.AppendLine("```");
+                foreach (var s in _plugins.Slots)
+                    sb.AppendLine($"{s.Id,-20} {PluginStateText.Of(s.State),-12} gen={s.Generation,-3} {s.LastError}");
+                sb.AppendLine("```");
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
+                File.WriteAllText(reportPath, sb.ToString(), new UTF8Encoding(false));
+                Log(LogKind.Info, "自测·热插拔", $"报告已写入 {reportPath}");
+                Environment.ExitCode = all ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                Log(LogKind.Error, "自测·热插拔", "报告写入失败：" + ex.Message);
+                Environment.ExitCode = 1;
+            }
+
+            BeginInvoke(new Action(Close));
+        }
+
+        static string Esc(string s) => (s ?? "").Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
+
+        string CardsOf(string pid) =>
+            string.Join(" / ", _plugins.Cards.Where(c => c.PluginId == pid).Select(c => c.Title));
+    }
+
+    private static void CopyDirectory(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (var file in Directory.GetFiles(src))
+            File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), overwrite: true);
+        foreach (var dir in Directory.GetDirectories(src))
+            CopyDirectory(dir, Path.Combine(dst, Path.GetFileName(dir)));
+    }
+
+    // ================= 真实插件卸载审计（--plugin-audit） =================
+
+    /// <summary>
+    /// 对当前插件目录里每个运行中的插件做一次「重载」，然后看旧代际的程序集有没有被回收。
+    /// 这是验证现有插件是否满足热插拔规范（Stop 收尾干净）的手段：
+    /// 有后台线程/窗口/静态引用没处理好，就会在报告里标红。
+    /// </summary>
+    private async void RunPluginAudit()
+    {
+        // 每一行同时带「这条算不算失败」——不能靠事后搜字符串判红，
+        // 否则「重载失败/未卸载」会被漏掉（2026-11-25 子 agent 验收发现的假 PASS）。
+        var rows = new List<(string Line, bool Ok)>();
+        var other = new List<string>();
+        var targets = _plugins.Slots
+            .Where(s => s.State == PluginState.Active)
+            .OrderBy(s => s.Manifest.Order)
+            .ThenBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var s in targets)
+        {
+            string id = s.Id, name = s.Name;
+            int gen = s.Generation;
+            bool ok = false;
+            string note = "";
+            int stopMs = 0, totalMs = 0;
+            try
+            {
+                ok = _plugins.Reload(id, "自检审计");
+                // 等这一代的回收审计出现（最多 6s），而不是盲等固定时长：
+                // 原来固定 4s，真僵尸时可能还没跑完就判「未卸载」。
+                var swWait = Stopwatch.StartNew();
+                while (swWait.ElapsedMilliseconds < 6000
+                       && !_plugins.UnloadAudits.Any(a => a.Id == id && a.Generation == gen))
+                    await Task.Delay(100);
+            }
+            catch (Exception ex) { note = ex.Message.Replace("|", "/"); }
+
+            var audit = _plugins.UnloadAudits.FirstOrDefault(a => a.Id == id && a.Generation == gen);
+            if (audit is not null) { stopMs = audit.StopMs; totalMs = audit.TotalMs; }
+            // Stop 超规范只提醒、不算失败：慢一点用户还能感知，卡死（僵尸）才是硬失败。
+            if (audit is not null && totalMs > 500)
+                note = (note.Length > 0 ? note + "；" : "") + $"Stop 收尾 {totalMs} ms 超过规范 500ms";
+            string collected = audit is null ? "未卸载" : audit.Collected ? "是" : "**否（僵尸）**";
+            var now = _plugins.Slots.FirstOrDefault(x => x.Id == id);
+            bool rowOk = ok && audit is not null && audit.Collected;
+            rows.Add(($"| {id} | {name} | {gen} → {now?.Generation ?? 0} | {PluginStateText.Of(now?.State ?? PluginState.Failed)} | {(ok ? "是" : "否")} | {stopMs} / {totalMs} ms | {collected} | {note} |", rowOk));
+        }
+
+        foreach (var s in _plugins.Slots.Where(s => s.State is not PluginState.Active))
+            other.Add($"- `{s.Id}` · {PluginStateText.Of(s.State)} · {s.LastError}");
+
+        try
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("# 插件重载 / 卸载审计报告");
+            sb.AppendLine();
+            sb.AppendLine($"- 时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            sb.AppendLine($"- 插件目录：`{PluginsRoot}`");
+            sb.AppendLine();
+            sb.AppendLine("| 插件 | 名称 | 代际 | 重载后状态 | 重载成功 | Stop/收尾耗时 | 旧代已回收 | 备注 |");
+            sb.AppendLine("|---|---|---|---|---|---|---|---|");
+            foreach (var r in rows) sb.AppendLine(r.Line);
+            if (rows.Count == 0) sb.AppendLine("| （无运行中插件） | | | | | | | |");
+            sb.AppendLine();
+            if (other.Count > 0)
+            {
+                sb.AppendLine("## 非运行中条目");
+                sb.AppendLine();
+                foreach (var o in other) sb.AppendLine(o);
+                sb.AppendLine();
+            }
+            bool failedRows = rows.Any(r => !r.Ok);
+            bool failedEntries = _plugins.Slots.Any(s => s.State == PluginState.Failed);
+            bool bad = failedRows || failedEntries;
+            string why = failedRows
+                ? "存在重载失败 / 未卸载 / 旧代际未回收（见上表）"
+                : failedEntries
+                    ? "存在加载失败的插件条目（见「非运行中条目」）"
+                    : "全部重载成功，旧代际均已回收";
+            sb.AppendLine($"## 结论：{why}");
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_pluginAudit!))!);
+            File.WriteAllText(_pluginAudit!, sb.ToString(), new UTF8Encoding(false));
+            Log(LogKind.Info, "自测·审计", $"报告已写入 {_pluginAudit}");
+            Environment.ExitCode = bad ? 1 : 0;
+        }
+        catch (Exception ex)
+        {
+            Log(LogKind.Error, "自测·审计", "报告写入失败：" + ex.Message);
+            Environment.ExitCode = 1;
+        }
+
+        BeginInvoke(new Action(Close));
     }
 
     /// <summary>自测用：把（屏幕外的）窗口自渲染存盘。</summary>
@@ -1569,6 +2041,13 @@ internal sealed class HelpForm : Form
 
 internal sealed class SettingsForm : Form
 {
+    /// <summary>标题栏暗色必须在句柄创建后设置一次（构造函数里还没有句柄）。</summary>
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        T.DarkTitle(this);
+    }
+
     private readonly Settings _s;
     private readonly List<PluginSettingsSection> _sections;
     /// <summary>当前卡片数。用来算「自动」到底是几列几行 —— 设置窗里要把它显示出来。</summary>
@@ -1580,8 +2059,12 @@ internal sealed class SettingsForm : Form
     // 功能管理的「草稿」：点保存才写回 _s，点取消就当没改过
     private HashSet<string> _draftDisabled = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>功能清单（含已停用/加载失败的插件）—— 否则全关掉后再也找不到打开的入口。</summary>
+    private readonly List<(string Id, string Name)> _known;
+    private readonly bool _showFunctions;
+
     public SettingsForm(Settings s, List<PluginSettingsSection> sections, string? onlyPluginId = null,
-                        int cardCount = 0)
+                        int cardCount = 0, List<(string Id, string Name)>? knownPlugins = null)
     {
         _s = s;
         _cardCount = cardCount;
@@ -1589,6 +2072,8 @@ internal sealed class SettingsForm : Form
         _sections = string.IsNullOrEmpty(onlyPluginId)
             ? sections
             : sections.Where(x => x.PluginId == onlyPluginId).ToList();
+        _known = knownPlugins ?? sections.Select(x => (x.PluginId, x.PluginName)).ToList();
+        _showFunctions = string.IsNullOrEmpty(onlyPluginId) && _known.Count > 0;
         var scopeName = _sections.FirstOrDefault()?.PluginName;
         T.DarkTitle(this);   // HandleCreated 之前调用也生效（DWM 会在句柄创建时应用）
         Text = string.IsNullOrEmpty(onlyPluginId) ? "参数设置" : $"{scopeName} · 参数设置";
@@ -1629,7 +2114,7 @@ internal sealed class SettingsForm : Form
         // 它虽然不画卡片，但关掉它，「看视频（自动）」就切不了窗口了。
         // 卡片排布是另一回事：在主界面上长按卡片拖动。
         // 只在完整设置窗里出现；右键某个插件进设置时不显示（那样改不全）。
-        if (string.IsNullOrEmpty(onlyPluginId) && _sections.Count > 0)
+        if (_showFunctions)
         {
             Section("功能 · 启用 / 关闭");
 
@@ -1651,7 +2136,7 @@ internal sealed class SettingsForm : Form
                 try
                 {
                     listBox.Controls.Clear();
-                    foreach (var sec in OrderedSections())
+                    foreach (var (pluginId, pluginName) in OrderedKnownPlugins())
                     {
                         var row = new FlowLayoutPanel
                         {
@@ -1664,16 +2149,16 @@ internal sealed class SettingsForm : Form
                         };
                         var on = new CheckBox
                         {
-                            Text = sec.PluginName,
-                            Checked = !_draftDisabled.Contains(sec.PluginId),
+                            Text = pluginName,
+                            Checked = !_draftDisabled.Contains(pluginId),
                             Width = 320, Height = 28,
                             ForeColor = T.TxPrimary, Font = T.Body(),
-                            Tag = sec.PluginId,
+                            Tag = pluginId,
                         };
                         on.CheckedChanged += (_, _) =>
                         {
-                            if (on.Checked) _draftDisabled.Remove(sec.PluginId);
-                            else _draftDisabled.Add(sec.PluginId);
+                            if (on.Checked) _draftDisabled.Remove(pluginId);
+                            else _draftDisabled.Add(pluginId);
                         };
                         row.Controls.Add(on);
                         listBox.Controls.Add(row);
@@ -1690,8 +2175,8 @@ internal sealed class SettingsForm : Form
 
             AutoBlock(tbl, new Label
             {
-                Text = "关掉的功能不会加载（不占资源、不起线程），保存后需要重启程序才生效。\n卡片顺序不在这里调 —— 在主界面上长按卡片拖动。",
-                AutoSize = false, Height = 38, Dock = DockStyle.Top,
+                Text = "关掉的功能立即卸载（不占资源、不起线程），重新勾选立即加载 —— 保存后马上生效，不用重启。\n卡片顺序不在这里调 —— 在主界面上长按卡片拖动。",
+                AutoSize = false, Height = 52, Dock = DockStyle.Top,
                 ForeColor = T.TxTertiary, Font = T.Meta(),
                 Margin = new Padding(0, 2, 0, T.Sp2),
             });
@@ -2071,7 +2556,7 @@ internal sealed class SettingsForm : Form
             _s.PressStrength = tbStrength.Value;
 
             // —— 功能开关 / 卡片列数（右键单插件进来时不动，避免只写了一半）——
-            if (string.IsNullOrEmpty(onlyPluginId) && _sections.Count > 0)
+            if (_showFunctions)
             {
                 _s.DisabledPlugins = _draftDisabled.ToList();
             }
@@ -2182,20 +2667,20 @@ internal sealed class SettingsForm : Form
     }
 
     /// <summary>
-    /// 卡片管理列表的当前顺序：先按 config 里存的 CardOrder，没列到的（新插件）
-    /// 保持 _sections 原本的次序（它已按 plugin.json 的 order 排好）追加到末尾。
+    /// 功能列表的显示顺序：先按 config 里存的 CardOrder，没列到的保持插件 order 次序。
+    /// 数据源是「全部已知插件」（含已停用/失败），不是只有 Active 的 _sections。
     /// </summary>
-    private List<PluginSettingsSection> OrderedSections()
+    private List<(string Id, string Name)> OrderedKnownPlugins()
     {
         var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < _s.CardOrder.Count; i++)
             rank[_s.CardOrder[i]] = i;
 
-        return _sections
-            .Select((sec, idx) => (sec, idx))
-            .OrderBy(t => rank.TryGetValue(t.sec.PluginId, out int r) ? r : int.MaxValue)
+        return _known
+            .Select((item, idx) => (item, idx))
+            .OrderBy(t => rank.TryGetValue(t.item.Id, out int r) ? r : int.MaxValue)
             .ThenBy(t => t.idx)
-            .Select(t => t.sec)
+            .Select(t => t.item)
             .ToList();
     }
 

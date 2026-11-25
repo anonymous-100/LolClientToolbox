@@ -11,7 +11,7 @@ namespace Probe;
 /// 一条命令跑完全部离线检查，全过输出 PASS、退出码 0；任何一项失败退出码 1。
 /// 用法（仓库根目录）：
 ///   dotnet run --project tools/probe -- [plugins目录]
-/// plugins 目录缺省按 .dev/plugins → dist/plugins → publish/plugins 顺序找。
+/// plugins 目录缺省按 build/dev/plugins → build/dist/plugins → .dev/plugins → dist/plugins → publish/plugins 顺序找。
 ///
 /// 检查项（对应 TODO 的「测试基建」）：
 ///   1. Live 接口解析（deathwatch）—— 真机抓的样本夹具，验证「认出自己 + 读 respawnTimer」
@@ -46,7 +46,7 @@ internal static class Program
         if (root is null)
         {
             Console.WriteLine("✕ 找不到 plugins 目录。先 dotnet publish 或用参数指定：");
-            Console.WriteLine("  dotnet run --project tools/probe -- E:\\games\\LolClientToolbox\\.dev\\plugins");
+            Console.WriteLine("  dotnet run --project tools/probe -- E:\\games\\LolClientToolbox\\build\\dev\\plugins");
             Environment.Exit(2);
         }
 
@@ -145,7 +145,7 @@ internal static class Program
             dir = dir.Parent;
         if (dir is null) return null;
 
-        foreach (var cand in new[] { ".dev/plugins", "dist/plugins", "publish/plugins" })
+        foreach (var cand in new[] { "build/dev/plugins", "build/dist/plugins", ".dev/plugins", "dist/plugins", "publish/plugins" })
         {
             var p = Path.Combine(dir.FullName, cand);
             if (Directory.Exists(p)) return p;

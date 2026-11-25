@@ -1,5 +1,7 @@
 {
   "id": "reload",
+  "version": "1.0.0",
+  "apiVersion": 2,
   "name": "热重载客户端",
   "assembly": "ReloadPlugin.dll",
   "entry": "ReloadPlugin.ReloadPlugin, ReloadPlugin",

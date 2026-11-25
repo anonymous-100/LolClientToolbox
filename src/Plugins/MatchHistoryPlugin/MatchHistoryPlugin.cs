@@ -69,7 +69,20 @@ public sealed class MatchHistoryPlugin : ILolPlugin
         }
     }
 
-    public void Stop() { }
+    /// <summary>
+    /// 卸载/退出：关掉插件窗口。
+    /// 热插拔要求 —— WinForms 窗口挂在 Application.OpenForms 上，
+    /// 不关掉会把插件程序集钉在内存里（宿主有兜底，但插件自己关才是正解）。
+    /// </summary>
+    public void Stop()
+    {
+        try
+        {
+            if (_win is { IsDisposed: false } f) { f.Close(); f.Dispose(); }
+        }
+        catch { /* 卸载路径上不计较 */ }
+        _win = null;
+    }
 
     /// <summary>
     /// 打开战绩窗口。两个刻意的设计：

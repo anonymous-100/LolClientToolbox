@@ -99,9 +99,8 @@ internal sealed class Settings
     public List<string> CardOrder { get; set; } = new();
 
     /// <summary>
-    /// 在设置里关掉的功能（插件 id）。**关掉 = 启动时根本不加载**，比隐藏彻底：
-    /// 不占资源、不起线程、不订阅事件，卡片自然也没有。
-    /// 代价是要重启程序才生效 —— 插件本来就是启动时一次性加载的。
+    /// 在设置里关掉的功能（插件 id）。**关掉 = 立即卸载**：宿主会停掉它的线程、摘掉卡片，
+    /// 重新勾选则立即装回。热插拔由目录监听 + 对账实现，不再需要重启程序。
     /// </summary>
     public List<string> DisabledPlugins { get; set; } = new();
 
@@ -183,7 +182,7 @@ internal sealed class Settings
         ["PressStrength"] = "按钮按下去的动效力度，0-100",
         ["ShowDevOptions"] = "true = 设置窗口显示「开发者选项」入口（含 Ctrl+` 快捷键）。排障时才开",
         ["CardOrder"] = "卡片显示顺序（插件 id 数组）。空 = 按插件自己的 order 排；没列到的插件自动排到末尾",
-        ["DisabledPlugins"] = "关掉的功能（插件 id 数组）。关掉 = 启动时完全不加载，需重启程序生效",
+        ["DisabledPlugins"] = "关掉的功能（插件 id 数组）。关掉 = 立即卸载，重新勾选立即装回，不用重启",
         ["CardColumns"] = "卡片显示几列。0 = 自动（≤3 张单列 / 4-8 张两列 / 更多三列），也可以手动填 1-6",
         ["CardRows"] = "卡片区显示几行。0 = 自动（放下所有卡片；最后一行正好铺满时再补一行空格当留白）",
         ["LogRows"] = "运行日志显示几行，默认 4",

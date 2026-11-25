@@ -103,7 +103,10 @@ public sealed class PopupGuardPlugin : ILolPlugin, ISettingsChangedAware, ISelfT
     public void Stop()
     {
         _stop = true;
-        try { _thread?.Join(800); } catch { /* 退出时不计较 */ }
+        // 线程可能正卡在 MsgWaitForMultipleObjects 里等一个 pollMs（默认 150ms，
+        // 但用户可以在设置里调大），给足时间让它退出并把 WinEvent 钩子摘干净。
+        try { _thread?.Join(2000); } catch { /* 退出时不计较 */ }
+        _thread = null;
     }
 
     public void OnSettingsChanged()

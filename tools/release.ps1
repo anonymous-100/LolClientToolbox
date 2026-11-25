@@ -4,20 +4,22 @@
 #
 # 用法（在仓库根目录，或任意位置传 -Repo）：
 #   powershell -ExecutionPolicy Bypass -File tools\release.ps1 -Version 0.3.0
-#   powershell -ExecutionPolicy Bypass -File tools\release.ps1 -OutDir .dev -NoTag   # 只出开发迭代包
+#   powershell -ExecutionPolicy Bypass -File tools\release.ps1 -OutDir build/dev -NoTag   # 只出开发迭代包
 #
 # 产物纪律（见 README「仓库与发布流程」）：
-#   .dev/  开发迭代（未验证）→ 用 -OutDir .dev
-#   dist/  已验证版本       → 默认；必须用户确认过才会写
+#   build/dev/   开发迭代（未验证）→ 用 -OutDir build/dev
+#   build/dist/  已验证版本       → 默认；必须用户确认过才会写
 #   GitHub Release 只在 -Upload 时创建（需要 gh CLI）
 #
-# 本脚本不做验证。进 dist 的前提是用户已确认这版能用 —— 门禁在流程里，不在脚本里。
+# 本脚本不做验证。进 build/dist 的前提是用户已确认这版能用 —— 门禁在流程里，不在脚本里。
 
 param(
     # 版本号 = dist 包名 + git tag 名
     [string]$Version = "",
-    # 输出目录：默认 dist（发布包），开发迭代用 .dev
-    [string]$OutDir = "dist",
+    # 输出目录：默认 build/dist（发布包），开发迭代用 build/dev
+    [string]$OutDir = "build/dist",
+    # 发布模式（影响清理/管理员bat/打包）。缺省按路径自动判定：尾部是 dist 即发布模式
+    [switch]$IsRelease,
     # 不打 tag / 不推送（开发迭代用）
     [switch]$NoTag,
     # 同时把 tag 推到 GitHub（默认只打本地 tag，推送由你自己 git push --tags）
@@ -40,8 +42,12 @@ function Die($msg)  { Write-Host "✕ $msg" -ForegroundColor Red; exit 1 }
 $pluginsRoot = "src\Plugins"
 
 # ---------- 0. 参数检查 ----------
-if ($OutDir -eq "dist" -and $Version -eq "") {
-    Die "往 dist 发布必须给 -Version（它是包名和 tag 名）。开发迭代请用 -OutDir .dev -NoTag"
+# 发布模式：显式 -IsRelease 优先；否则按路径尾部自动判定（兼容 dist / build/dist / 任意...\dist）
+if (-not $IsRelease) {
+    $IsRelease = ($OutDir.TrimEnd('\', '/') -match '(^|[\\/])dist$')
+}
+if ($IsRelease -and $Version -eq "") {
+    Die "往发布目录（dist）发布必须给 -Version（它是包名和 tag 名）。开发迭代请用 -OutDir build/dev -NoTag"
 }
 if ($Upload -and $Version -eq "") { Die "-Upload 需要 -Version" }
 if ($Upload -and -not (Get-Command gh -ErrorAction SilentlyContinue)) {
@@ -103,7 +109,7 @@ foreach ($mf in $manifests) {
 }
 
 # ---------- 4. 清理发布包（开发目录不用清，那里本来就是杂物间） ----------
-if ($outPath -eq "dist") {
+if ($IsRelease) {
     Step "清理发布包（剔除设置/日志/调试文件）"
     $drop = @("settings.json", "采样日志.txt", "*.pdb", "*.png", "config.json", "状态快照_*.txt")
     foreach ($pat in $drop) {
@@ -154,7 +160,7 @@ if (-not $NoTag -and $Version -ne "") {
 }
 
 # ---------- 7. 打包 zip + GitHub Release ----------
-if ($Version -ne "" -and $outPath -eq "dist") {
+if ($Version -ne "" -and $IsRelease) {
     Step "打包 zip"
     $zip = Join-Path $env:TEMP ("LOLToolbox-v{0}.zip" -f $Version)
     if (Test-Path $zip) { Remove-Item $zip -Force }
@@ -172,6 +178,6 @@ if ($Version -ne "" -and $outPath -eq "dist") {
 
 Write-Host ""
 Write-Host "✅ 完成。产物：$outPath" -ForegroundColor Green
-if ($outPath -eq "dist") {
-    Write-Host "   提醒：进 dist 的前提是用户确认过这版没问题 —— 门禁在流程里，脚本替你执行不替你验证。"
+if ($IsRelease) {
+    Write-Host "   提醒：进发布目录的前提是用户确认过这版没问题 —— 门禁在流程里，脚本替你执行不替你验证。"
 }

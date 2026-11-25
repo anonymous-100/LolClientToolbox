@@ -1,5 +1,7 @@
 {
   "id": "matchhistory",
+  "version": "1.0.0",
+  "apiVersion": 2,
   "name": "查询战绩",
   "assembly": "MatchHistoryPlugin.dll",
   "entry": "MatchHistoryPlugin.MatchHistoryPlugin, MatchHistoryPlugin",
