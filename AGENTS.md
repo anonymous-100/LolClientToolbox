@@ -26,7 +26,10 @@
 ## 插件晋升（promote）— 别让带 bug 的 dll 混进正式区
 
 - **红线**：带 `plugin.json` 的调试目录**永不**拷进 `build/dev/plugins/` 或 `build/dist/plugins/`。宿主会扫描该目录下每个含 plugin.json 的子目录并自动加载——调试版一旦进去，运行中的工具箱会**1~3 秒内立刻跑起带 bug 的代码**（v2 热插拔，连重启都不用）。
-- 唯一出口：`ready/` → `tools/build-plugin.ps1 -PluginId <id> -Target <目标plugins目录>` 直接装配到 `<目标plugins目录>/<id>/`（默认 `build/dev/plugins`）；**装完自动生效，不用重启**（v2 热插拔）。脚本已含 probe 门禁。
+- 唯一出口：`ready/` → 装配脚本直接装到 `<目标plugins目录>/<id>/`（默认 `build/dev/plugins`）；**装完自动生效，不用重启**（v2 热插拔）。脚本已含 probe 门禁。
+  两个等价入口，规则一模一样（改规则要两边同步）：
+  - `dotnet run --project tools/build-plugin -- -PluginId <id>` —— **首选**，不依赖 PowerShell（2026-12-01 补的 .NET 版）
+  - `powershell -ExecutionPolicy Bypass -File tools\build-plugin.ps1 -PluginId <id>` —— 需要 PS 时用；本机 PS 通道时好时坏
   - 出发布版可改用 `-Target build/dist/plugins`；`build/staging/<id>/` 是手册里规划的可选暂存位，脚本当前不自动写那里，别以为它会。
 - 装配必须**包含 WinRT dll**（`Microsoft.Windows.SDK.NET.dll` + `WinRT.Runtime.dll`）。实测：缺 WinRT 时插件能加载、纯逻辑能跑，但 WinRT 功能（OCR）静默失效——别以为"能加载就是好的"。
 - **每次 promote 前必跑门禁**：`dotnet run --project tools/probe -- <目标plugins目录>`，确认"插件依赖解析"和 WinRT 相关项（OCR/GDI）全过。probe 复刻宿主加载规则。

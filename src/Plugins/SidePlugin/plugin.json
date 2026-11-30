@@ -1,0 +1,20 @@
+{
+  "id": "side",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "name": "队伍阵营",
+  "assembly": "SidePlugin.dll",
+  "entry": "SidePlugin.SidePlugin, SidePlugin",
+  "order": 12,
+  "enabled": true,
+  "description": "BP 阶段判断我方在下方（蓝方）还是上方（红方）",
+  "settings": [
+    {
+      "key": "team1IsBlue",
+      "label": "蓝方 = team 1",
+      "type": "bool",
+      "default": true,
+      "note": "默认 team=1 是蓝方（下方），2026-11-30 真机配对已确认。若某个模式显示与实际相反，关掉它即可纠正，不用改代码"
+    }
+  ]
+}

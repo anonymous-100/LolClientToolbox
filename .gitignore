@@ -26,6 +26,8 @@ tools/*
 !tools/probe/
 !tools/release.ps1
 !tools/build-plugin.ps1
+# 单插件装配的 .NET 版（2026-12-01）：与 build-plugin.ps1 等价，PS 通道不可用时用
+!tools/build-plugin/
 # 一次性验收脚本 / 夹具工程 / 探针只在本地用，不进仓库（2026-11-25 用户决定：
 # 「测试脚本放 git 里没用」）。要复现验收时从 .work 或本机历史里拿，命令写在 docs/热插拔/04。
 tools/hotplug-fixtures.ps1

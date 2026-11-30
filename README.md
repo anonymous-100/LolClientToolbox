@@ -22,9 +22,10 @@
 - 验收数据：`docs/热插拔/04-验收报告.md`
 - 插件作者必读：`插件开发手册.md` 的「一·五、热插拔」与 `Stop()` 规范
 
-当前功能（8 个插件；其中 `watchvideo` 是纯服务插件、不画卡，所以实际显示 7 张卡）：
+当前功能（10 个插件；其中 `watchvideo` 是纯服务插件、不画卡，`clock` 是热插拔 demo，所以实际显示 9 张卡）：
 
 - **恢复窗口大小** —— 窗口尺寸异常时自动修，也可点左侧立即修
+- **队伍阵营** —— BP 阶段判断我方在下方（蓝方）还是上方（红方）；选人会话一出现就出结果，不等锁定英雄
 - **查询战绩** —— 查自己或「最近一起玩过的人」的近 20 局；点选一局，下方显示当局所有人 10 个人的完整计分板
 - **跳过卡结算** —— 结算卡住时自动跳过（三判据：5 秒事件驱动快判 / 单阶段 15 秒 / 集合级 45 秒）
 - **热重载客户端** —— 界面卡死点它
@@ -63,7 +64,7 @@
 | `build/staging/<id>/` | 单插件编译暂存（dll + plugin.json + 说明.md） | ❌ |
 | `build/hotplug-v2-sync/` | 热插拔主仓同步补丁（过程件，供主仓落地用） | ❌ |
 | `agent-work/` | 构想稿 + 过程件：需求评估、开发单、交接、方案、走读 html | ❌ |
-| `tools/probe/` `tools/release.ps1` `tools/build-plugin.ps1` | 正式基建：发布前探针、整包发布、单插件装配 | ✅ |
+| `tools/probe/` `tools/build-plugin/` `tools/release.ps1` `tools/build-plugin.ps1` | 正式基建：发布前探针、单插件装配（.NET 版 / PS 版）、整包发布 | ✅ |
 | `tools/`（其余） | 本地调试脚本（端点探针、模拟按键、**热插拔验收脚本**） | ❌ |
 | `tests/` | 一次性验收夹具（热插拔 V1/V2），复跑验收时才需要 | ❌ |
 | `.work/` | 临时工作区：调试残留、失败轮次、就绪产物（见下） | ❌ 本地 exclude |
@@ -87,7 +88,8 @@ git 看不见但 AI 读写正常。**不要**把带 `plugin.json` 的调试目�
 新插件装配走脚本（剔 Contracts、保 WinRT、补清单、按 TFM 取、带 probe 门禁）：
 
 ```bash
-powershell -ExecutionPolicy Bypass -File tools\build-plugin.ps1 -PluginId deathwatch
+dotnet run --project tools/build-plugin -- -PluginId deathwatch   # 首选，不依赖 PowerShell
+powershell -ExecutionPolicy Bypass -File tools\build-plugin.ps1 -PluginId deathwatch   # 等价，PS 版
 # 默认装配到 build/dev/plugins；别的目标用 -Target <plugins目录>
 ```
 
@@ -119,12 +121,15 @@ src/
 ├─ LolClientToolbox.Contracts/  插件契约（含插件间协作接口 IVideoSwitcher）
 └─ Plugins/
    ├─ WindowFixPlugin/          恢复窗口大小（旧版迁移）
+   ├─ SidePlugin/               队伍阵营（原生，2026-11-29）
+   ├─ MatchHistoryPlugin/       查询战绩（原生）
    ├─ EogSkipPlugin/            跳过卡结算（旧版迁移）
+   ├─ PopupGuardPlugin/         弹窗守护（原生）
    ├─ ReloadPlugin/             热重载客户端（旧版迁移）
    ├─ AcceptPlugin/             接收对局（旧版迁移）
-   ├─ MatchHistoryPlugin/       查询战绩（原生）
    ├─ WatchVideoPlugin/         看视频·切窗（纯服务，无界面无热键）
-   └─ DeathWatchPlugin/         看视频·自动（有卡片，整张卡＝开关）
+   ├─ DeathWatchPlugin/         看视频·自动（有卡片，整张卡＝开关）
+   └─ ClockPlugin/              会话时钟（热插拔 demo）
 tools/probe/                    测试基建：发布前必跑的探针（进仓库）
 tools/release.ps1               发布脚本（进仓库）
 tools/（其余）                  本地调试脚本（gitignore）
